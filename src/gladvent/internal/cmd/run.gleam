@@ -37,15 +37,15 @@ type RunErr {
 type RunResult =
   gleam.Result(#(SolveResult, SolveResult), RunErr)
 
-type SolveErr {
+pub type SolveErr {
   Undef
   RunFailed(String)
 }
 
-type SolveResult =
+pub type SolveResult =
   gleam.Result(Solution, SolveErr)
 
-type Solution {
+pub type Solution {
   Solution(value: Dynamic, execution_time: Int)
 }
 
@@ -200,10 +200,22 @@ fn solve_err_to_string(solve_err: SolveErr) -> String {
   }
 }
 
-fn solve_res_to_string(
+const redacted_value = "[redacted]"
+
+/// Replaces `value` with a placeholder when `redacted` is set, so that results
+/// can be shared without giving away the answers.
+fn hide(value: String, redacted: Bool) -> String {
+  case redacted {
+    True -> redacted_value
+    False -> value
+  }
+}
+
+pub fn solve_res_to_string(
   res: SolveResult,
   expectation: option.Option(Expectation),
   timed: Bool,
+  redacted: Bool,
 ) -> String {
   let result = {
     use solution <- result.map(res |> result.map_error(solve_err_to_string))
@@ -215,39 +227,43 @@ fn solve_res_to_string(
             case decode.run(solution.value, decode.int) {
               Ok(i) if expect == i ->
                 "✅ met expected value: "
-                <> int.to_string(i)
+                <> hide(int.to_string(i), redacted)
                 <> exec_time_suffix(solution, timed)
               Ok(i) ->
                 "❌ unmet expectation: expected "
-                <> int.to_string(expect)
+                <> hide(int.to_string(expect), redacted)
                 <> ", got "
-                <> int.to_string(i)
+                <> hide(int.to_string(i), redacted)
               Error(_) ->
                 "❌ expected "
-                <> int.to_string(expect)
+                <> hide(int.to_string(expect), redacted)
                 <> ", got non-integer value of "
-                <> string.inspect(res)
+                <> hide(string.inspect(res), redacted)
             }
           }
           ExpectString(expect) -> {
             case decode.run(solution.value, decode.string) {
               Ok(s) if expect == s ->
                 "✅ met expected value: "
-                <> s
+                <> hide(s, redacted)
                 <> exec_time_suffix(solution, timed)
               Ok(s) ->
-                "❌ unmet expectation: expected " <> expect <> ", got " <> s
+                "❌ unmet expectation: expected "
+                <> hide(expect, redacted)
+                <> ", got "
+                <> hide(s, redacted)
               Error(_) ->
                 "❌ expected "
-                <> expect
+                <> hide(expect, redacted)
                 <> ", got non-string value of "
-                <> string.inspect(res)
+                <> hide(string.inspect(res), redacted)
             }
           }
         }
       },
       or: fn() {
-        string.inspect(solution.value) <> exec_time_suffix(solution, timed)
+        hide(string.inspect(solution.value), redacted)
+        <> exec_time_suffix(solution, timed)
       },
     )
   }
@@ -281,6 +297,7 @@ fn collect_async(
   x: #(Day, AsyncResult),
   expectations: Option(dict.Dict(String, tom.Toml)),
   timed: Bool,
+  redacted: Bool,
 ) -> String {
   let expect = fn(key) {
     use ex <- option.then(expectations)
@@ -291,7 +308,7 @@ fn collect_async(
   x
   |> pair.map_second(result.map_error(_, Other))
   |> pair.map_second(result.flatten)
-  |> collect(year, _, expect("pt_1"), expect("pt_2"), timed)
+  |> collect(year, _, expect("pt_1"), expect("pt_2"), timed, redacted)
 }
 
 fn collect(
@@ -300,6 +317,7 @@ fn collect(
   expect_pt_1: Option(Expectation),
   expect_pt_2: Option(Expectation),
   timed: Bool,
+  redacted: Bool,
 ) -> String {
   let day = int.to_string(x.0)
   case x.1 {
@@ -310,10 +328,10 @@ fn collect(
       <> day
       <> ":\n"
       <> "  Part 1: "
-      <> solve_res_to_string(res_1, expect_pt_1, timed)
+      <> solve_res_to_string(res_1, expect_pt_1, timed, redacted)
       <> "\n"
       <> "  Part 2: "
-      <> solve_res_to_string(res_2, expect_pt_2, timed)
+      <> solve_res_to_string(res_2, expect_pt_2, timed, redacted)
 
     Error(err) ->
       err
@@ -353,6 +371,16 @@ The time displayed does not include any work done in a 'parse' function.",
   )
 }
 
+pub fn redacted_flag() {
+  glint.bool_flag("redacted")
+  |> glint.flag_default(False)
+  |> glint.flag_help(
+    "Hide solution values in the output.
+
+Useful for sharing results (for example together with '--timed') without revealing the answers.",
+  )
+}
+
 pub fn run_command() -> glint.Command(Result(List(String))) {
   use <- glint.command_help("Run the specified days")
   use <- glint.unnamed_args(glint.MinArgs(1))
@@ -369,6 +397,7 @@ pub fn run_command() -> glint.Command(Result(List(String))) {
   let assert Ok(year) = glint.get_flag(flags, cmd.year_flag())
   let assert Ok(allow_crash) = glint.get_flag(flags, allow_crash_flag())
   let assert Ok(timed) = glint.get_flag(flags, timed_flag())
+  let assert Ok(redacted) = glint.get_flag(flags, redacted_flag())
   let assert Ok(input_kind) = case example_flag(flags) {
     Error(a) -> Error(a)
     Ok(True) -> Ok(input.Example)
@@ -410,7 +439,7 @@ pub fn run_command() -> glint.Command(Result(List(String))) {
   |> cmd.exec(
     timing,
     do(year, _, package, allow_crash, input_kind),
-    collect_async(year, _, expectations, timed),
+    collect_async(year, _, expectations, timed, redacted),
   )
 }
 
@@ -422,6 +451,7 @@ pub fn run_all_command() -> glint.Command(Result(List(String))) {
   let assert Ok(year) = glint.get_flag(flags, cmd.year_flag())
   let assert Ok(allow_crash) = glint.get_flag(flags, allow_crash_flag())
   let assert Ok(timed) = glint.get_flag(flags, timed_flag())
+  let assert Ok(redacted) = glint.get_flag(flags, redacted_flag())
 
   let spinner =
     spinner.new("running all days in " <> int.to_string(year))
@@ -461,7 +491,7 @@ pub fn run_all_command() -> glint.Command(Result(List(String))) {
   |> cmd.exec(
     timing,
     do(year, _, package, allow_crash, input.Puzzle),
-    collect_async(year, _, expectations, timed),
+    collect_async(year, _, expectations, timed, redacted),
   )
 }
 
@@ -484,7 +514,7 @@ fn read_gleam_toml() {
   })
 }
 
-type Expectation {
+pub type Expectation {
   ExpectInt(Int)
   ExpectString(String)
 }
