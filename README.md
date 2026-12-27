@@ -164,6 +164,19 @@ Ran 2024 day 1:
 
 Note: as the output of the `parse` function is reused for both parts, its execution time is not included in the displayed time.
 
+## Redact solutions
+
+Use the `--redacted` flag when running your solutions to replace the solution values (and the expected values from `gleam.toml`) in the output with `[redacted]`.
+This makes it possible to share your results, for example together with `--timed`, without accidentally giving away the answers.
+
+For example:
+
+```
+Ran 2024 day 1:
+  Part 1: ✅ met expected value: [redacted] (in 885 µs)
+  Part 2: ✅ met expected value: [redacted] (in 605 µs)
+```
+
 ## FAQ
 
 ### Why did you make this?
